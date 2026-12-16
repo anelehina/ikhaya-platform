@@ -51,6 +51,27 @@ Ansible stops at the first failed check, so fix it and run again to see the rest
 | No recent backup | Take a Vaultwarden backup as in [images.md](images.md). |
 | Reboot pending | Plan a reboot, then confirm every container came back. |
 
+## Alerting
+
+Every scheduled run logs one result line: `ikhaya-check: PASS rc=0` or `ikhaya-check: FAIL rc=N`. Alloy ships the journal to Grafana Cloud, and the Grafana alert rule "ikhaya health check failed" reads the latest result. Any `rc` above 0 fires an email. The next PASS resolves it.
+
+When a scheduled run fails, `sudo systemctl start ikhaya-check.service` also reports "Job ... failed". That is expected: the service exits with the playbook's error code on purpose.
+
+To read the latest results:
+
+```bash
+journalctl -u ikhaya-check.service --no-pager | grep 'ikhaya-check:' | tail -5
+```
+
 ## Drill
 
-To prove a check really fails, lower one limit in the private file (for example, images per app to 1), run the playbook, and see it fail. Then put the limit back and run it again to see it pass.
+To prove the whole path works, from failed check to email:
+
+1. Lower one limit in the private file (for example, images per app to 1).
+2. Run `sudo systemctl start ikhaya-check.service`. The result line shows `FAIL`.
+3. Wait for the FIRING email (within about 5 minutes).
+4. Put the limit back and run the service again. The result line shows `PASS`, and a Resolved email follows.
+
+| Date | Result |
+| --- | --- |
+| 2026-12-16 | Check failed at 13:46, FIRING email at 13:48. Limit restored, PASS at 13:49, alert resolved. |
