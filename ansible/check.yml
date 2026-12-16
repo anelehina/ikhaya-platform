@@ -103,6 +103,7 @@
           - "'alloy' in held.stdout_lines"
         success_msg: "alloy is held"
         fail_msg: "alloy is NOT held - run host.yml"
+
     - name: Read Wi-Fi safety-net timer state
       # Read-only probe; check.yml never changes the host.
       ansible.builtin.command: systemctl is-active wifi-powersave-off.timer  # noqa: command-instead-of-module
@@ -131,3 +132,112 @@
           - battery_limit.rc != 0 or battery_limit.stdout | trim == '80'
         success_msg: "Battery charge limit in place (or not supported)"
         fail_msg: "Battery charge limit is not applied - run host.yml"
+
+    # --- Hygiene checks -------------------------------------------------
+    # Limits live in group_vars/homelab/limits.yml, which is private and
+    # never committed (decision 29). See docs/runbooks/hygiene-checks.md.
+
+    - name: Hygiene limits are loaded
+      ansible.builtin.assert:
+        that:
+          - hygiene is defined
+        success_msg: "Hygiene limits loaded"
+        fail_msg: "Private limits file missing - see docs/runbooks/hygiene-checks.md"
+
+    - name: Root filesystem has headroom
+      vars:
+        root_fs: "{{ ansible_facts['mounts'] | selectattr('mount', 'equalto', '/') | first }}"
+        disk_free_pct: "{{ 100 * root_fs['size_available'] / root_fs['size_total'] }}"
+        disk_used_pct: "{{ (100 - disk_free_pct | float) | round(1) }}"
+      ansible.builtin.assert:
+        that:
+          - disk_used_pct | float < hygiene['disk_max_used_pct'] | float
+        success_msg: "Disk / {{ disk_used_pct }}% used"
+        fail_msg: "Disk / {{ disk_used_pct }}% used, over the limit - see the image runbook clean-up"
+
+    - name: Memory has headroom
+      vars:
+        mem: "{{ ansible_facts['memory_mb'] }}"
+        mem_avail_pct: "{{ (100 * mem['nocache']['free'] / mem['real']['total']) | round(1) }}"
+      ansible.builtin.assert:
+        that:
+          - mem_avail_pct | float > hygiene['mem_min_available_pct'] | float
+        success_msg: "Memory {{ mem_avail_pct }}% available"
+        fail_msg: "Memory only {{ mem_avail_pct }}% available, under the limit"
+
+    - name: List containers
+      ansible.builtin.command: docker ps --all --format json
+      register: containers_raw
+      changed_when: false
+      check_mode: false
+
+    - name: Every container is running and none is unhealthy
+      vars:
+        containers: "{{ containers_raw.stdout_lines | map('from_json') | list }}"
+        not_running: >-
+          {{ containers | rejectattr('State', 'equalto', 'running')
+             | map(attribute='Names') | list }}
+        unhealthy: >-
+          {{ containers | selectattr('Status', 'search', 'unhealthy')
+             | map(attribute='Names') | list }}
+      ansible.builtin.assert:
+        that:
+          - containers | length > 0
+          - not_running | length == 0
+          - unhealthy | length == 0
+        success_msg: "{{ containers | length }} containers running, none unhealthy"
+        fail_msg: "Not running: {{ not_running }}. Unhealthy: {{ unhealthy }}"
+
+    - name: List images
+      ansible.builtin.command: docker image ls --format json
+      register: images_raw
+      changed_when: false
+      check_mode: false
+
+    - name: Collect image repositories
+      ansible.builtin.set_fact:
+        image_repos: >-
+          {{ images_raw.stdout_lines | map('from_json')
+             | map(attribute='Repository') | list }}
+
+    - name: Each app keeps only the running image plus one rollback
+      ansible.builtin.assert:
+        that:
+          - >-
+            image_repos | select('equalto', item) | list | length
+            <= hygiene['images_per_app_max'] | int
+        success_msg: "{{ item }}: {{ image_repos | select('equalto', item) | list | length }} image(s)"
+        fail_msg: "{{ item }} has too many images - see the image runbook clean-up"
+      loop: "{{ image_repos | unique }}"
+
+    - name: Find recent Vaultwarden backups
+      ansible.builtin.find:
+        paths: "{{ hygiene['backup_dir'] }}"
+        patterns: "vaultwarden-*.tar.gz"
+        age: "-{{ hygiene['backup_max_age_days'] }}d"
+      register: vw_backups
+
+    - name: A recent Vaultwarden backup exists
+      ansible.builtin.assert:
+        that:
+          - vw_backups.matched > 0
+        success_msg: "Recent Vaultwarden backup found"
+        fail_msg: "No recent Vaultwarden backup - take one (see the image runbook)"
+
+    - name: Check for a pending reboot
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_flag
+
+    - name: No reboot has been pending for too long
+      vars:
+        epoch_now: "{{ ansible_facts['date_time']['epoch'] | int }}"
+        flag_time: "{{ reboot_flag.stat.mtime | default(epoch_now) | int }}"
+        pending_days: "{{ ((epoch_now | int) - (flag_time | int)) / 86400 }}"
+      ansible.builtin.assert:
+        that:
+          - >-
+            not reboot_flag.stat.exists
+            or pending_days | float < hygiene['reboot_pending_max_days'] | float
+        success_msg: "Reboot pending for {{ pending_days | float | round(1) }} days (0 = none)"
+        fail_msg: "Reboot pending for {{ pending_days | float | round(1) }} days - plan a reboot"

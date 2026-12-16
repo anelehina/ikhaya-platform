@@ -49,3 +49,6 @@ terraform.rc
 *.pem
 *.key
 id_*
+
+# ikhaya: private check limits (decision 29)
+ansible/group_vars/homelab/limits.yml
