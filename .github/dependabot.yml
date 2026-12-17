@@ -2,8 +2,9 @@
 # Dependabot opens pull requests when a pinned version has an update.
 # Every PR still has to pass the required checks and is merged by hand.
 # Not covered here (bumped by hand, by PR): the gitleaks binary and its checksum
-# in gitleaks.yml, alloy_version in ansible/host.yml, and resume-site (built
-# locally until CI publishes it).
+# in gitleaks.yml, alloy_version in ansible/host.yml, and the resume-site
+# image tag (published to GHCR by its own CI, deployed here by PR; see
+# docs/runbooks/images.md).
 version: 2
 updates:
   - package-ecosystem: github-actions
