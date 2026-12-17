@@ -86,6 +86,7 @@
         - alloy.service
 
     - name: Vaultwarden answers on localhost
+      # checkov:skip=CKV2_ANSIBLE_1: localhost health check; traffic never leaves the host
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/alive
         status_code: 200

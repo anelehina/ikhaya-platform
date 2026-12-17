@@ -1,6 +1,8 @@
 ---
-# Lints YAML, Ansible and shell scripts on every pull request and push to main.
-# All three jobs are required checks on main (ruleset protect-main).
+# Lints YAML, Ansible and shell scripts, and scans Ansible, workflows and
+# Terraform with Checkov, on every pull request and push to main.
+# All four jobs are required checks on main (ruleset protect-main).
+# Actions are pinned to commit SHAs; Dependabot updates them.
 name: lint
 
 on:
@@ -15,10 +17,10 @@ jobs:
   yamllint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - name: Install pinned linters
@@ -29,10 +31,10 @@ jobs:
   ansible-lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - name: Install pinned linters
@@ -43,10 +45,10 @@ jobs:
   shellcheck:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - name: Install pinned linters
@@ -58,3 +60,20 @@ jobs:
         run: |
           { git ls-files -z | xargs -0 grep -lIZE '^#!/(usr/)?bin/(env )?(ba)?sh' || true; } \
             | xargs -0 -r shellcheck
+
+  checkov:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned Checkov
+        run: pip install -r .github/checkov-requirements.txt
+      # Terraform is included now, so the first .tf file is scanned in the PR
+      # that adds it. Findings fail the job; accepted ones are skipped inline
+      # with a reason next to the code.
+      - name: checkov
+        run: checkov -d . --framework ansible github_actions terraform --compact --quiet
